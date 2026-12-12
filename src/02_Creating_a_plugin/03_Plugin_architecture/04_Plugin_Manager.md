@@ -6,11 +6,15 @@ The manager is an essential file for your plugin. It's inside this file that you
 - your **controllers**, 
 - your **services**.
 
+It is provided by `wonderwp/plugin-skeleton` (PHP ^8.3, WordPress 7): `WonderWp\Component\PluginSkeleton\ManagerInterface`, implemented by `AbstractManager`, itself extended by `AbstractPluginManager`.
+
 ## Creating your manager
 
 The generator should have created the manager for you. If you want to create a manager by yourself, you need to follow these requirements :
 
-- Extend the `AbstractManager` class or implement the `ManagerInterface` interface
+- Extend `WonderWp\Component\PluginSkeleton\AbstractPluginManager` (which itself extends `AbstractManager`), or implement `ManagerInterface` directly if you don't need the plugin name/version/prefix handling `AbstractPluginManager` provides.
+- Its constructor takes `($pluginName, $pluginVersion)` — see the [bootstrap file](./03_Plugin_bootstrap_file.md), which instantiates it with `WWP_MYPLUGIN_NAME` and `WWP_MYPLUGIN_VERSION`.
+- Override `register(Container $container)` and call `parent::register($container)` first: `AbstractPluginManager::register()` sets the `prefix` and `version` configs, exposes the template fragment paths, and registers the manager itself in the container under `{$prefix}.Manager`.
 
 ## Registering your configs
 
@@ -41,7 +45,9 @@ $this->addController('api', function () {
 
 ## Registering your services
 
-You can see the reserved service names as constants on the [ServiceInterface](https://github.com/wonderwp/Service/blob/develop/src/ServiceInterface.php) class.
+You can see the reserved service names as constants on the [ServiceInterface](https://github.com/wonderwp/Service/blob/feature/php_8/src/ServiceInterface.php) class (`ACTIVATOR_NAME`, `HOOK_SERVICE_NAME`, `LIST_TABLE_SERVICE_NAME`, `REPOSITORY_SERVICE_NAME`, `API_SERVICE_NAME`…). A slot you register, such as `hooks` or `api`, is only wired up automatically if the matching WonderWp package is required: each sibling package (`wonderwp/hook`, `wonderwp/api`, `wonderwp/asset`, `wonderwp/routing`, `wonderwp/shortcode`, `wonderwp/task`, `wonderwp/search`…) listens for the `wwp.abstract_manager.run` hook fired by [`AbstractManager::run()`](./03_Plugin_bootstrap_file.md) and calls `register()` (or equivalent) on the service it finds under its own slot. The manager itself does not call `register()` on your services — see [Reference](90_Reference.md) and [Upgrading](99_Upgrading.md).
+
+Services can be added either as a ready-made instance or as a callable factory. A callable (or any object with `__invoke()`) is only called the first time you ask for it through `getService()`; the manager caches the returned value and returns the same instance afterwards. Check whether a slot is registered with `$this->manager->hasService($serviceType)` rather than wrapping `getService()` in a try/catch on `ServiceNotFoundException`.
 
 Example of service registration:
 
@@ -149,3 +155,9 @@ class ActuManager extends AbstractPluginManager
 
 }
 ```
+
+## See also
+
+- [Admin controller](./05_Admin_controller.md) and [Public controller](./05_Public_controller.md) — the two controller types registered above
+- [Reference](90_Reference.md) — container keys, manager service slots, hooks, public API
+- [Upgrading](99_Upgrading.md) — breaking changes on the manager since the PHP 7 line

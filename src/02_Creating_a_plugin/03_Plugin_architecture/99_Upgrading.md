@@ -1,0 +1,61 @@
+# Upgrading
+
+This page lists what changed in `wonderwp/plugin-skeleton` on the PHP 8 line (`feature/php_8`), compared to the previous `develop` line (PHP `>=7.1`).
+
+## Old → New
+
+| Old | New |
+|---|---|
+| `AbstractManager::__construct(Container $container = null)` | `AbstractManager::__construct(?Container $container = null)` — same behaviour, explicit nullable type. |
+| `AbstractManager::run()` instantiates and registers the Hook/Asset/Route/Api/ShortCode/Command/Search services itself (`$this->getService(ServiceInterface::HOOK_SERVICE_NAME)->register()`, etc.) | `AbstractManager::run()` only resolves the `Request` and fires `do_action('wwp.abstract_manager.run', $this, $this->container)`. Each sibling package (`wonderwp/hook`, `wonderwp/asset`, `wonderwp/routing`, `wonderwp/api`, `wonderwp/shortcode`, `wonderwp/task`, `wonderwp/search`) now carries its own `init.php`, which listens to that same hook and performs the wiring that used to live here. |
+| `new ServiceNotFoundException(string $message)` | `new ServiceNotFoundException(string $serviceType, string $message = '', int $code = 0, ?\Throwable $previous = null)` — `$serviceType` is a new **required** first argument; `getServiceType()`/`setServiceType()` were added. |
+| `ManagerAwareTrait::getManager()` / `setManager($manager)` (untyped) | `getManager(): ManagerInterface` / `setManager(ManagerInterface $manager): static`, declared by the new `ManagerAwareInterface`. |
+| `AbstractListTable::bulk_actions($which = '')` wraps the bulk-action dropdown in its own `<form id="list_class_bulk_actions" method="post">` | The override was removed; WordPress's own `WP_List_Table::bulk_actions()` runs unwrapped (fixes a nested `<form>` that broke the surrounding list table form). |
+| `getRoute()` treats `action=-1` as an action name (and throws `MethodNotFoundException` trying to call `-1Action()`) | `action` is ignored when it is `null` or `'-1'` (WordPress's "no bulk action selected" placeholder); falls through to the tab/default route instead. |
+| `flashesToNotifications()` calls `getSession()->getFlashbag()->all()` unconditionally | Starts the session defensively and returns `[]` instead of erroring when headers were already sent and no PHP session is active yet. |
+| `renderPage($viewName, $params, $templateName = null)` only reads `title`, `excerpt` (if non-empty), `image`, `metas`; always sets `post->ID = 0` and `post->post_parent` only if unset | Also reads `post_id`, `post_name` (falls back to `sanitize_title($title)`), `post_author`, `post_parent`, `post_type` from `$params`; `post_excerpt` now always set (empty string by default). |
+| `locateView($viewName)` builds `<pluginRoot>/public/views/<viewName>.php` (or its theme override) with no check: a `$viewName` containing `..` can resolve outside that folder. `renderView()` then `extract($params)` before `include`, so a `viewFile` param replaces the resolved file. | `locateView()` only returns a file whose real path (`realpath()`) is confined to `public/views/` (or the theme override); any other candidate, or one `realpath()` can't resolve, returns `''`. `renderView()` uses `extract($params, EXTR_SKIP)`, so `viewFile`/`viewName`/`params`/`this` in `$params` can no longer replace the resolved file. See [Public controller](./05_Public_controller.md#security-considerations). |
+| `handleShortCode()` calls `{$attributes['action']}Action()` for **any** method of that name, `protected`/`private` included, as long as `method_exists()` is true. | Only a **public, non-static** `{$action}Action()` method is called; `getShortcodeActions()` can narrow the allowed list further. An action name a filter resolves to an unknown or non-public method falls back to `defaultAction()` instead of throwing. See [Public controller](./05_Public_controller.md#security-considerations). |
+| `getRoute()`/`execRoute()` dispatch on `Request::get('action'/'tab')` (deprecated since symfony/http-foundation 7.4, mixes the query string and the POST body) and call any method of that name regardless of visibility or letter case. | `getRoute()` reads `action`/`tab` from the **query string only**. `execRoute()` only calls a **public, non-static** `{$action}Action()` method matched with its exact case, after checking a nonce (unless the action is a plain GET display) and an optional per-action capability. An unknown action gives a clean 404 instead of an uncaught exception. See [Admin controller](./05_Admin_controller.md#security-considerations). |
+| `AbstractPluginBackendController::getMinCapability()` returns `'read'` and is never called by the framework. | Deprecated (`_deprecated_function()`); returns `'manage_options'`. Override `getActionCapability(string $action): ?string` instead for a per-action check. |
+| `AbstractListTable::column_default()` echoes the raw cell value. | Escapes with `esc_html()` by default (arrays/objects via `wp_json_encode()`). A column that intentionally outputs HTML must define its own `column_<name>($item)` method and escape there. See [Admin controller](./05_Admin_controller.md#security-considerations). |
+| `composer.json` required `wonderwp/api`, `asset`, `cache`, `generator-wwp`, `hook`, `mailing`, `routing`, `search`, `shortcode`, `task` (none referenced by this package's own code) and omitted `wonderwp/filter`, `functions`, `template` (used, but only available by transitivity). | Those nine unused packages, and `generator-wwp` (a dev-only scaffolding tool, not needed at runtime), are no longer required; `filter`, `functions` and `template` are now declared explicitly. A project that relied on `plugin-skeleton` to pull in one of the removed packages transitively must now require it directly. |
+
+## Breaking changes
+
+**PHP ^8.3 is now required** (previously `>=7.1`). Every `wonderwp/*` dependency moved from a tagged release (`^1.x`/`^2.x`) to a `dev-feature/php_8` branch constraint — see `composer.json`. This package does not use Doctrine annotations.
+
+**`AbstractManager::run()` no longer wires reserved services by itself.** Before this branch, registering a service under `ServiceInterface::HOOK_SERVICE_NAME` (or `ASSETS_SERVICE_NAME`, `ROUTE_SERVICE_NAME`, `API_SERVICE_NAME`, `SHORT_CODE_SERVICE_NAME`, `COMMAND_SERVICE_NAME`, `SEARCH_SERVICE_NAME`) was enough: `run()` fetched it and called `register()` (or `registerEndpoints()`) on it directly. On this branch, `run()` only fires `wwp.abstract_manager.run`; the actual wiring now happens in the `init.php` of each sibling package, listening to that same hook. As long as you require the matching `wonderwp/*` package (which every generated plugin does), this is transparent. It only breaks a manager that registered a **hand-rolled** service under one of those slots without going through the matching WonderWp package — that service is no longer wired automatically and must call `register()` on itself, e.g. from its own `wwp.abstract_manager.run` listener.
+
+**`ServiceNotFoundException`'s constructor signature changed, silently.** `$serviceType` is a new required first parameter. Code that still does `new ServiceNotFoundException('some message')` compiles and runs — PHP does not complain — but `$serviceType` ends up holding `'some message'` and `$message` stays empty, so `getServiceType()` and the exception's own `getMessage()` return the wrong things. No calls like this were found in the sibling `wonderwp/*` packages shipped alongside this branch; audit any of your own code that constructs this exception directly (most code only needs to catch it, which is unaffected).
+
+**`ManagerAwareInterface`/`ManagerAwareTrait` are now typed.** A class that implements `ManagerAwareInterface` (directly, or via `ManagerAwareTrait`) with its own untyped `getManager()`/`setManager($manager)` overrides will now fail to declare the interface correctly (`Declaration must be compatible`). Add the `ManagerInterface` type hints shown above.
+
+**`ManagerAwareTrait::getManager()` throws instead of returning `null`.** Code built without going through the manager (`new MyService()` then used directly, without `setManager()`) used to get a `TypeError` from PHP itself on the trait's return type; it now gets a `\LogicException` with a clearer message. Call `hasManager()` first if `null`/no-manager is a case you need to handle instead of catching the exception.
+
+**Every admin action now needs a nonce, except plain GET display actions.** `AbstractPluginBackendController::execRoute()` rejects (403) any action that is not `default`, `list`, the default route, or a tab's own action, unless the request carries a valid nonce — and *every* `POST`, even to one of those, now needs one too. Add `getActionNonceField('<action>')` to every form your plugin posts to this controller, and build every link to another action with `getActionUrl('<action>', $args)` instead of a raw `admin_url()` query string (the list table's own bulk-action nonce is still accepted as-is for `delete`). An action reached only through `?action=` with no form, like the generator's default tabs, needs no change.
+
+**Admin actions must be public, non-static, and matched by exact case.** `?action=DELETE` no longer reaches `deleteAction()` (only `?action=delete` does), and a `protected`/`private` method is no longer reachable at all, even from the method with the expected case. If your controller relied on hiding a sensitive step behind a `protected` method name, make it an explicit capability check in a public action instead (`getActionCapability()`).
+
+**List table columns escape by default.** `AbstractListTable::column_default()` now runs every value through `esc_html()` (or `wp_json_encode()` for arrays/objects) before printing it. A column that intentionally output HTML through the default renderer (a link, an icon, stored markup) now shows the escaped markup as text. Give that column its own `column_<name>($item)` method and escape there yourself.
+
+**Shortcode actions are restricted to public methods, and `getShortcodeActions()` can narrow them further.** A shortcode that used to reach a `protected` action method (undocumented, but possible before) now falls back to `defaultAction()` instead.
+
+## What no longer works
+
+- Overriding `AbstractListTable::bulk_actions()` to add your own `<form>` wrapper: the method itself was removed, so your override would simply not be called anymore if you still had one (none is shipped by this package — check your own list tables).
+- A view name containing `..`, an absolute path, or a stream wrapper (`php://...`): `locateView()` now returns `''` for any of these, and `renderView()` throws `ViewNotFoundException` instead of including the file.
+- `?action=DELETE` (or any other letter case that doesn't match the method's own) reaching an admin action; `?action=purge` reaching a `protected`/`private` `purgeAction()`.
+- Submitting an admin form, or following an admin link to anything but a plain GET display action, without the nonce `getActionNonceField()`/`getActionUrl()` now produce.
+
+## Security considerations
+
+This branch fixes three High-severity findings of the package's security audit (`SKEL-001`, `SKEL-002`, `SKEL-003`) and several defense-in-depth ones (`SKEL-004` to `SKEL-011`): view inclusion is confined to `public/views/`, admin actions require a nonce and go through an explicit capability check, and list table columns escape by default. See [Admin controller](./05_Admin_controller.md#security-considerations) and [Public controller](./05_Public_controller.md#security-considerations) for the resulting contract, and what you must still check yourself (routes, and anything your own code renders).
+
+**Note on the view-confinement fix, flagged for a conscious review:** the package's security audit recommended a character whitelist on view names (`[A-Za-z0-9_-]` segments). The option actually applied is real-path confinement only (`realpath()` must resolve inside `public/views/` or the theme override) — accents and spaces stay allowed in a view name. Both close the reported path-traversal finding; this is a deliberate, narrower choice.
+
+## See also
+
+- [The Plugin Manager](./04_Plugin_Manager.md) — registering services under a reserved slot
+- [The bootstrap file](./03_Plugin_bootstrap_file.md) — `run()` and `wwp.abstract_manager.run`
+- [Reference](90_Reference.md) — public API
