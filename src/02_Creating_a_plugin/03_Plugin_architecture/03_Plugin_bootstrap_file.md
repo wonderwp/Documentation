@@ -105,4 +105,6 @@ Ideally, this file should do only a few things:
 -  Register a **deactivation** hook
 -  Require and instantiate the plugin **manager**
 
+`$plugin->run()` does two things: it builds the current `Request` (available afterwards as `$this->request` in your manager), then fires `do_action('wwp.abstract_manager.run', $this, $this->container)`. This is the hook that WonderWp's sibling packages (`wonderwp/hook`, `wonderwp/api`, `wonderwp/asset`, `wonderwp/routing`, `wonderwp/shortcode`, `wonderwp/task`, `wonderwp/search`…) listen to in order to pick up whatever you registered under their reserved service slot and call `register()` on it — see [Reference](90_Reference.md) and [Upgrading](99_Upgrading.md) for what changed here.
+
 The rest of the plugin mechanic is now handled by the [manager](./04_Plugin_Manager.md), that you could discover next.

@@ -6,11 +6,11 @@ Here's the documentation if you want to create one.
 
 The aim of a public controller is to be the entry point of your frontend call stack. 
 
-By default you'll enter this file either via a route (be it a file route or a callable route - see [the routing section](../04_Services/02_Route_service.md) for more information), or via a [shortcode](../04_Services/06_Shortcode_service.md).
+By default you'll enter this file either via a route (be it a file route or a callable route - see [the routing section](../../03_Framewok_components/03_Routing/index.md) for more information), or via a [shortcode](../../03_Framewok_components/31_Shortcode/index.md).
 
 ## Creating a public controller
 
-There's an `AbstractPluginFrontendController` class you can extend to add a few functionalities to your own public frontend controller, but more precisely some default support for those two entry points types.
+There's a `WonderWp\Component\PluginSkeleton\Controller\AbstractPluginFrontendController` class you can extend to add a few functionalities to your own public frontend controller, but more precisely some default support for those two entry point types. Its constructor only needs the manager; it resolves the container and the current `Request` for you (`$this->container`, `$this->request`).
 
 ## Registering the controller within you manager
 
@@ -29,16 +29,17 @@ You have two methods to reach your controller : via a shortcode or a route. The 
 
 ### ... via shortcode
 
-- See the [shortcode service documentation](../04_Services/06_Shortcode_service.md).
+- See the [shortcode documentation](../../03_Framewok_components/31_Shortcode/index.md).
+- `AbstractPluginFrontendController::handleShortCode(array $attributes = [])` is the entry point: it looks for an `action` shortcode attribute and, if it names a **public, non-static** `{$action}Action()` method on the controller, calls it; otherwise it falls back to `defaultAction()`. The resolved action name passes through the `frontendController.handleShortcode.actionName` filter before the call — a filter that returns an unknown or non-public method name also falls back to `defaultAction()` rather than erroring. Override `getShortcodeActions(): ?array` to list exactly which actions a shortcode may call (`null`, the default, allows every public `...Action()` method).
 
 ### ... via a route
 
-- See the [route service documentation](../04_Services/02_Route_service.md).
+- See the [route service documentation](../../03_Framewok_components/03_Routing/index.md).
 - TL;DR:
  
 ```
 $this->_routes = [
-	['recette/resetfilters/{previousRecettePageId}',array($manager->getController(AbstractManager::$PUBLICCONTROLLERTYPE),'resetFilters'),'GET'] //example of a route that maps a url to a callable
+	['recette/resetfilters/{previousRecettePageId}',array($manager->getController(AbstractManager::PUBLIC_CONTROLLER_TYPE),'resetFilters'),'GET'] //example of a route that maps a url to a callable
 ];
 ```
 
@@ -80,7 +81,7 @@ $a = $this->request->query->get('a');
 $b = $this->request->request->get('b');
 ```
 
-More on this subject in the [Http Foundation documentation section](../../03_Framewok_components/01_Http_Foundation/index.md).
+More on this subject in the [Http Foundation documentation section](../../03_Framewok_components/04_Http_Foundation/index.md).
 
 ## Calling a view from inside a controller action
 
@@ -94,26 +95,24 @@ return $this->renderView(
 );
 ```
 
-This tries to locate the `myViewFileName.php` inside your plugin `/public/views/` folder. Something like `myPluginRoot/public/views/myViewFileName.php`.
+This tries to locate the `myViewFileName.php` inside your plugin `/public/views/` folder (or its theme override). Something like `myPluginRoot/public/views/myViewFileName.php`. `$viewName` is safe to pass straight from a shortcode attribute: `locateView()` only ever returns a file whose real path is confined to that `public/views/` folder — anything else (`..`, an absolute path, a stream wrapper) resolves to no file at all, and `renderView()` throws `ViewNotFoundException`.
 
-If the file is found, from within the file, you'll be able to access your view parameters. From the example they'll be respectively called $param1 (which will be equal to 'val1')  & $param2 (='val2');
+If the file is found, from within the file, you'll be able to access your view parameters. From the example they'll be respectively called $param1 (which will be equal to 'val1')  & $param2 (='val2'). A key named `viewFile`, `viewName`, `params` or `this` in your `$params` cannot replace those names inside the view: `renderView()` extracts them in a way that skips any variable already in scope.
 
-You have also a similar method called `renderPage` that's going to create a WordPress post from scratch and inject it in the WP_Query object in order to create a fake post from nothing. This is especially useful in the context of controller actions reached by routes.
+You have also a similar method called `renderPage` that's going to create a WordPress post from scratch and inject it in the WP_Query object in order to create a fake post from nothing. This is especially useful in the context of controller actions reached by routes. It accepts `title` (required), and optionally `post_id`, `post_name` (defaults to `sanitize_title($title)`), `excerpt`, `post_author`, `post_parent`, `post_type`, `image` and `metas` in its `$params`. The resulting fake post goes through the `wwp.fe_controller.renderPage` filter before being returned — the package's own `init.php` hooks into it to make `core/post-content`, `core/post-title`, `core/post-excerpt` and `core/post-featured-image` block-theme blocks render your params when the active theme is block-based.
 
 ## Example of a full public controller
 
-```
+```php
 <?php
 
 namespace WonderWp\Plugin\Emploi\Controller;
 
-use WonderWp\Plugin\Core\Framework\AbstractPlugin\AbstractPluginDoctrineFrontendController;
-use WonderWp\Plugin\Emploi\Entity\Offre;
+use WonderWp\Component\PluginSkeleton\Controller\AbstractPluginFrontendController;
 use WonderWp\Plugin\Emploi\Repository\OffreRepository;
-use WonderWp\Plugin\Emploi\Service\EmploiCandidatureFormService;
 use WonderWp\Plugin\Emploi\Service\EmploiFilterService;
 
-class EmploiPublicController extends AbstractPluginDoctrineFrontendController
+class EmploiPublicController extends AbstractPluginFrontendController
 {
 
     /**
@@ -159,3 +158,20 @@ class EmploiPublicController extends AbstractPluginDoctrineFrontendController
 
 }
 ```
+
+## See also
+
+- [The Plugin Manager](./04_Plugin_Manager.md) — registering controllers and services
+- [Admin Controller](./05_Admin_controller.md) — the back-office equivalent
+- [Reference](90_Reference.md) — public API (`AbstractPluginFrontendController`, exceptions, hooks)
+
+## Security considerations
+
+**What the framework checks.** `renderView()`/`locateView()` confine the included file to your plugin's `public/views/` folder (or its theme override), by real path — see [Calling a view from inside a controller action](#calling-a-view-from-inside-a-controller-action). `handleShortCode()` only ever calls a `public`, non-static `...Action()` method, optionally narrowed further by `getShortcodeActions()`. Beyond that, nothing: a public controller is, by definition, meant to be reachable by anonymous visitors through a route or a shortcode, and there is no capability or nonce check on top of it.
+
+**What you must check yourself:**
+
+- **Escaping in views.** `renderView()`/`renderPage()` `extract()` your `$params` into the view file and include it as-is; nothing here escapes the values for you. Escape anything derived from the request or from user-submitted content (`esc_html()`, `esc_attr()`, `esc_url()`…) inside the view file itself before echoing it.
+- **Sanitizing before `renderPage()`.** `renderPage()` writes `post_name`, `post_author`, `post_parent`, `post_type` straight onto the fake `$post` object and into `$wp_query` — there is no sanitization step for those. `title` and `excerpt` are filtered for you (`esc_html`/`wp_strip_all_tags` and `wp_kses_post` respectively, via the `wwp.fe_controller.renderPage` filter this package's own `init.php` hooks into) before a block theme renders them, but if any of the other values come from the request (a route parameter, a `$_GET`/`$_POST` value), sanitize them yourself (`sanitize_text_field()`, cast IDs to `int`, etc.) before calling `renderPage()`.
+- **A public shortcode action is reachable by anyone who can write the shortcode** — a Contributor included, not just a logged-in visitor with your plugin's own capability. Keep state-changing logic (writes, deletes) out of a method reachable this way, or guard it with your own capability/nonce checks, same as for [admin actions](./05_Admin_controller.md#security-considerations). A method meant only for a route (not a shortcode), especially one expecting arguments a shortcode attribute wouldn't supply, should stay out of `getShortcodeActions()`'s list.
+- **Routes.** Capability and nonce checks for routed actions are not provided here; see the [routing documentation](../../03_Framewok_components/03_Routing/index.md) for what that package checks.

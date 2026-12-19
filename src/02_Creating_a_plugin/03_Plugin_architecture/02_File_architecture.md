@@ -15,7 +15,7 @@ This is a guideline. Your plugin could have much less files (just the includes a
 		- my-plugin-admin.js 
 - **includes** //All the autoloaded classes
 	-  **Controller**
-		- AdminController.php //Backend Controller
+		- AdminController.php //Backend Controller  ([See example](./05_Admin_controller.md))
 		- PublicController.php //FrontEnd Controller  ([See example](./05_Public_controller.md))
     - [...]
 	-  **Services**
