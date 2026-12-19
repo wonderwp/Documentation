@@ -1,53 +1,67 @@
-# Dependency Injection Component
+# Dependency Injection
 
-Dependency injection is a pillar of service based architectures as it allows you to choose / swap and inject your services within your code without actually changing much of it. It's also a pillar of east oriented programming where you try to push to use of injected interface references instead of using hard coded class instances.
+The `wonderwp/dependency-injection` package provides the container of the framework: one [Pimple](https://github.com/silexphp/Pimple) container, shared by the whole site, that holds the default components (mailer, router, form, cache…).
+It is built and filled for you before your plugins load: you read the keys you need and pass them to your services. There is nothing to create and nothing to register.
 
-In order to some dependency injection capabilities in our code base, we introduced the Dependency Injection component, which is based on the pimple container.
+## When to use it
 
-In order to gain access to the container there's shorthand method : `$container = Container::getInstance()`, but we suggest to limit its usage to strategic places. Otherwise you might fall into the Service Locator Design Pattern instead of the Dependency injection one. Furthermore, the container is injected within your WonderWp Managers whom is the object responsible for registering your controllers and services. That means you can pass the container reference to them as well without having to reuse the shorthand method.
+- A service of your plugin needs a framework component (the mailer, the HTTP requester, a form…): read its key in your manager and inject it.
+- You want to swap a component for the whole site, a mailer that goes through an API for example, without touching the services that use it.
+- To register the controllers and services of your own plugin, use the manager of [wonderwp/plugin-skeleton](../../02_Creating_a_plugin/03_Plugin_architecture/04_Plugin_Manager.md), not the container.
 
-Typically the container holds the framework components references, and the managers references. If you have a look at the WonderWp Framework loader you'll see where it stores the framework component references into the container.
+## Quick start
 
-## The components keys stored in the container
+`composer require wonderwp/dependency-injection` (PHP ^8.3, WordPress 7). It is already installed with `wonderwp/wonderwp`.
 
-- Cache : `wwp.cache.cache`
-- Forms
-	- Form object : `wwp.form.form`. [Factory]
-	- Form view : `wwp.form.view` [Factory]
-	- Form validator : `wwp.form.validator` [Factory]
-- Hook Manager : `wwp.hook.manager`
-- Log : `wwp.logging.logger`
-- Mailers : `wwp.mailing.mailer`	
-- Router : `wwp.routing.router`
+In your plugin manager, give your service the component it needs:
 
-## How the container works
+```php
+<?php
 
-This is a pimple container, so whenever we want to figure out something about the container, we have a look at their [dedicated documentation](https://pimple.symfony.com/).
+namespace MyVendor\Plugin\Contact;
 
-## Changing a component
+use MyVendor\Plugin\Contact\Service\ContactNotifier;
+use WonderWp\Component\DependencyInjection\Container;
+use WonderWp\Component\PluginSkeleton\AbstractPluginManager;
 
-If you want to change the mailer, the cache mechanism or any component reference really, you can redefine it from your own code. But please be advised it will be a global change.
-
-For example, if you want to change the mailer that is being used, because let's say you need a mandrill mailer or a full blown smtp mailer, instead of the default mailer which is a wp_mail implementation of the MailerInterface. you would do it like so:
-
-```
-$container['wwp.emails.mailer'] = $container->factory(function () {
-    return new MySuperMailer();
-});
-```
-
-Then in your manager, register a service that would use the mailer reference from the container, not the class.
-
-```
-public function register(Container $container)
+class ContactManager extends AbstractPluginManager
 {
-    parent::register($container);
-    
-    $this->addService('mailHandler', function () use($container) {
-        return new ServiceThatNeedsToMailThings($container['wwp.emails.mailer']);
-    });    
-    
+    public function register(Container $container)
+    {
+        parent::register($container);
+
+        $this->addService('contactNotifier', fn () => new ContactNotifier($container['wwp.mailing.mailer']));
+
+        return $this;
+    }
 }
 ```
 
-This way if you want to change the mailer in the future you'd just have to change the mailer reference again in the container without having to rechange neither your manager nor your service.
+That's all. `ContactNotifier` receives a `MailerInterface` in its constructor and never sees the container. The key is read the first time the service is used, so it gets whichever mailer is defined at that moment.
+
+## Key concepts
+
+- **The container** — a single Pimple container, filled by each package's `init.php` while WordPress loads the must-use plugins, then handed to every manager. → [Reading from the container](01_Reading_from_the_container.md)
+- **Keys** — each component is stored under a key such as `wwp.mailing.mailer`. Each package lists its keys on its own Reference page. → [Reading from the container](01_Reading_from_the_container.md)
+- **Parameters, shared services, factories** — a key holds a value, an object built once, or an object built again at each read. → [Defining entries](02_Defining_entries.md)
+- **Injection rather than lookup** — read the key in the manager and pass the object to your service, instead of calling `Container::getInstance()` everywhere. → [Reading from the container](01_Reading_from_the_container.md)
+
+## Configuration
+
+No configuration.
+
+Full list of container keys, manager service slots and hooks: [Reference](90_Reference.md)
+
+## Going further
+
+- [Reading from the container](01_Reading_from_the_container.md) — getting the container, reading a key, finding the keys of each package
+- [Defining entries](02_Defining_entries.md) — parameters, shared services and factories, naming your own keys
+- [Overriding a container key](03_Overriding_a_container_key.md) — rarely needed: replace a default component for the whole site, decorate it, or swap the container in a test
+- [Reference](90_Reference.md) — container keys, service slots, hooks, public API
+- [Upgrading](99_Upgrading.md) — `Container::dump()` removed, stricter `setInstance()`
+
+## See also
+
+- [Plugin Manager](../../02_Creating_a_plugin/03_Plugin_architecture/04_Plugin_Manager.md) — where your controllers and services are registered, and where the container is handed to you
+- [Mailing](../09_Mailing/index.md), [HTTP requester](../13_Requester/index.md), [Forms](../05_Forms/index.md), [Routing](../03_Routing/index.md) — components you read from the container
+- [Pimple documentation](https://github.com/silexphp/Pimple) — the library behind the container
